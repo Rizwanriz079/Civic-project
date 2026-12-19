@@ -1,4 +1,5 @@
-import 'dart:convert';
+import 'package:url_launcher/url_launcher.dart';
+import 'voice.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
@@ -6,9 +7,10 @@ import 'package:lottie/lottie.dart';
 
 import 'desk.dart';
 import 'photos.dart';
+part 'access.dart';
 
 const pine = Color(0xff0e271e),
-    green = Color(0xff006344),
+    green = Color(0xff005753),
     paper = Color(0xfffff9ef),
     mint = Color(0xffe2f4e9);
 const gap = SizedBox(height: 16), space = SizedBox(height: 26);
@@ -16,7 +18,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await Hive.initFlutter();
-    final desk = Desk(await Hive.openBox('naadu1'));
+    final desk = Desk(await Hive.openBox('naadu_workspace_v2'));
     await desk.init();
     runApp(Naadu(desk));
   } catch (e) {
@@ -73,7 +75,7 @@ class Naadu extends StatelessWidget {
         ),
       ),
     ),
-    home: Shell(desk),
+    home: Entrance(desk),
   );
 }
 
@@ -151,24 +153,19 @@ Widget field(String label, TextEditingController c, {int lines = 1}) =>
 
 class Shell extends StatefulWidget {
   final Desk desk;
-  const Shell(this.desk, {super.key});
+  final VoidCallback signedOut;
+  const Shell(this.desk, this.signedOut, {super.key});
   @override
   State<Shell> createState() => _ShellState();
 }
 
 class _ShellState extends State<Shell> {
   Desk get d => widget.desk;
-  String page = 'Home',
-      cat = 'Roads',
-      regRole = 'Citizen',
-      regCat = 'Roads',
-      days = '3',
-      origin = 'Home';
+  String page = 'Home', cat = 'Roads', days = '3', origin = 'Home';
   final title = TextEditingController(),
       place = TextEditingController(),
       desc = TextEditingController(),
-      name = TextEditingController(),
-      ref = TextEditingController(),
+      pin = TextEditingController(),
       reply = TextEditingController(),
       scroll = ScrollController();
   List<String> photos = [], proof = [];
@@ -184,7 +181,7 @@ class _ShellState extends State<Shell> {
 
   @override
   void dispose() {
-    for (final c in [title, place, desc, name, ref, reply]) {
+    for (final c in [title, place, desc, pin, reply]) {
       c.dispose();
     }
     scroll.dispose();
@@ -215,6 +212,8 @@ class _ShellState extends State<Shell> {
     setState(() => busy = true);
     try {
       await fn();
+    } on FormatException catch (e) {
+      message(e.message);
     } catch (e) {
       message('Could not save locally. Check available storage and retry.');
     } finally {
@@ -224,6 +223,7 @@ class _ShellState extends State<Shell> {
 
   void start() {
     title.clear();
+    pin.clear();
     place.clear();
     desc.clear();
     photos = [];
@@ -242,12 +242,20 @@ class _ShellState extends State<Shell> {
   String get back => switch (page) {
     'Same issue?' => 'Report an issue',
     'Report details' => origin,
-    'Register' => 'Profile',
+
     _ => root,
   };
   void next() {
     if (title.text.trim().isEmpty || place.text.trim().isEmpty) {
       message('Add an issue title and a landmark.');
+      return;
+    }
+    if (pin.text.trim().isNotEmpty && !validMap(pin.text.trim())) {
+      message('Paste a Google Maps share link or leave the pin empty.');
+      return;
+    }
+    if (d.managers(cat, d.area).isEmpty) {
+      message('No $cat manager for ${d.area}. Select an area with a manager.');
       return;
     }
     matches = d.matches(cat, d.area, place.text);
@@ -276,7 +284,8 @@ class _ShellState extends State<Shell> {
         return;
       }
     } else {
-      d.event(x, 'Report sent to the local ${teams[cat]}.');
+      x['map'] = pin.text.trim();
+      d.event(x, 'Delivered to ${teams[cat]} · ${d.area}');
     }
     await d.commit(x);
     current = x;
@@ -290,9 +299,39 @@ class _ShellState extends State<Shell> {
     bool assign = false,
   }) => guard(() async {
     final x = copy(current!);
+    if (action == 'Photos reviewed') x['verified'] = true;
+    if ((assign ||
+            action == 'Work started' ||
+            action.startsWith('Repair complete')) &&
+        x['photos'].isNotEmpty &&
+        x['verified'] != true) {
+      message('Review the submitted photos first.');
+      return;
+    }
+    if (action == 'Original evidence requested') x['verified'] = false;
+    if (action == 'Replacement photos') {
+      if (proof.isEmpty) {
+        message('Attach an original photo.');
+        return;
+      }
+      x['photos'] = List<String>.from(proof);
+      proof = [];
+      x['verified'] = false;
+    }
     if (state != null) x['state'] = state;
-    if (team != null) x['cat'] = team;
-    if (assign)
+    if (team != null) {
+      x['cat'] = team;
+      x['eta'] = '';
+    }
+    if (assign &&
+        !d.users.any(
+          (p) => p['role'] == 'Employee' && d.covers(p, x['cat'], x['area']),
+        )) {
+      message('Approve a field employee for this service before assigning.');
+      return;
+    }
+    if (assign ||
+        (action == 'Work started' && d.role == 'Manager' && x['eta'] == ''))
       x['eta'] = DateTime.now()
           .add(Duration(days: int.parse(days)))
           .toString()
@@ -301,7 +340,8 @@ class _ShellState extends State<Shell> {
       message('Add a message first.');
       return;
     }
-    if (proof.isNotEmpty) x['proof'].addAll(proof);
+    if (proof.isNotEmpty && action.startsWith('Repair complete'))
+      x['proof'].addAll(proof);
     d.event(
       x,
       action + (reply.text.trim().isEmpty ? '' : ' · ${reply.text.trim()}'),
@@ -310,7 +350,7 @@ class _ShellState extends State<Shell> {
     await d.commit(x);
     current = x;
     go('Report details');
-    message('Update saved on this device');
+    message('Update saved');
   });
   Widget art({bool strip = false}) => ClipRRect(
     borderRadius: BorderRadius.circular(strip ? 20 : 32),
@@ -328,52 +368,101 @@ class _ShellState extends State<Shell> {
     child: Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Image.asset(
-          'assets/mark.png',
-          width: 35,
-          height: 35,
-          excludeFromSemantics: true,
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: Image.asset(
+            'assets/mark.png',
+            width: 35,
+            height: 35,
+            excludeFromSemantics: true,
+          ),
         ),
         const SizedBox(width: 5),
         bold('Naadu', 27),
       ],
     ),
   );
-  Widget location() => PopupMenuButton<String>(
-    tooltip: 'Choose area',
-    initialValue: d.area,
-    onSelected: (v) => guard(() async {
-      await d.box.put('area', v);
-      go(page);
-    }),
-    itemBuilder: (_) => [
-      for (final v in areas) PopupMenuItem(value: v, child: Text(v)),
-    ],
-    child: Container(
-      padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(40),
-        border: Border.all(color: const Color(0xffd5cec1)),
+  bool validMap(String value) {
+    final uri = Uri.tryParse(value);
+    return uri != null &&
+        uri.scheme == 'https' &&
+        uri.userInfo.isEmpty &&
+        uri.path.length > 1 &&
+        (['maps.app.goo.gl', 'maps.google.com'].contains(uri.host) ||
+            ([
+                  'www.google.com',
+                  'google.com',
+                  'www.google.co.in',
+                  'google.co.in',
+                ].contains(uri.host) &&
+                uri.path.startsWith('/maps')));
+  }
+
+  Future<void> openMap(String link) async {
+    try {
+      if (validMap(link) &&
+          await launchUrl(
+            Uri.parse(link),
+            mode: LaunchMode.externalApplication,
+          ))
+        return;
+    } catch (_) {}
+    message('Unable to open Google Maps.');
+  }
+
+  Widget mapTools() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      TextButton.icon(
+        icon: const Icon(Icons.map_outlined),
+        onPressed: () => openMap(
+          'https://www.google.com/maps/search/?api=1&query=${Uri.encodeComponent(place.text + " " + d.area)}',
+        ),
+        label: const Text('Choose in Google Maps'),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.location_on_outlined, size: 18),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              d.area == 'Kozhikode' ? d.area : '${d.area}, Kozhikode',
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+      detail('Drop a pin, choose Share → Copy link, then paste below.'),
+      gap,
+      field('Google Maps link (optional)', pin),
+    ],
+  );
+  Widget location() => !d.citizen
+      ? pill(d.area)
+      : PopupMenuButton<String>(
+          tooltip: 'Choose area',
+          initialValue: d.area,
+          onSelected: (v) => guard(() async {
+            await d.box.put('area:${d.user}', v);
+            go(page == 'Same issue?' ? 'Report an issue' : page);
+          }),
+          itemBuilder: (_) => [
+            for (final v in d.areas) PopupMenuItem(value: v, child: Text(v)),
+          ],
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(40),
+              border: Border.all(color: const Color(0xffd5cec1)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.location_on_outlined, size: 18),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    d.area,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                const Icon(Icons.keyboard_arrow_down, size: 18),
+              ],
             ),
           ),
-          const Icon(Icons.keyboard_arrow_down, size: 18),
-        ],
-      ),
-    ),
-  );
+        );
   Widget header(double width) {
     final unread =
+        d.pending.isNotEmpty ||
         d.alerts.length > (d.box.get('seen:${d.user}', defaultValue: 0) as int);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -389,8 +478,21 @@ class _ShellState extends State<Shell> {
                   child: FittedBox(fit: BoxFit.scaleDown, child: logo()),
                 ),
               ),
-            if (width >= 680) ...[const SizedBox(width: 30), location()],
+            if (width >= 680 &&
+                (page == root || page == 'Report an issue')) ...[
+              const SizedBox(width: 18),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: width * .32),
+                child: location(),
+              ),
+            ],
             if (width >= 680) const Spacer(),
+            if (width > 760 && d.citizen)
+              TextButton.icon(
+                onPressed: () => go('My reports'),
+                icon: const Icon(Icons.article_outlined),
+                label: const Text('My reports'),
+              ),
             IconButton(
               tooltip: 'Notifications',
               onPressed: () => guard(() async {
@@ -417,7 +519,7 @@ class _ShellState extends State<Shell> {
             ),
           ],
         ),
-        if (width < 680 && (page == 'Home' || page == 'Report an issue')) ...[
+        if (width < 680 && (page == root || page == 'Report an issue')) ...[
           const SizedBox(height: 10),
           location(),
         ],
@@ -527,20 +629,46 @@ class _ShellState extends State<Shell> {
     final inputs = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        select(
-          'Category',
-          cat,
-          teams.keys.toList(),
-          (v) => setState(() => cat = v),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final t in teams.keys)
+              ChoiceChip(
+                showCheckmark: false,
+                avatar: Icon(
+                  t == 'Roads'
+                      ? Icons.add_road
+                      : t == 'Water'
+                      ? Icons.water_drop_outlined
+                      : Icons.directions_bus_outlined,
+                  size: 18,
+                  color: cat == t ? Colors.white : green,
+                ),
+                selectedColor: green,
+                label: Text(
+                  t,
+                  style: TextStyle(color: cat == t ? Colors.white : pine),
+                ),
+                selected: cat == t,
+                onSelected: (_) => setState(() => cat = t),
+              ),
+          ],
         ),
         gap,
         field('Street or landmark', place),
+        mapTools(),
         gap,
         field('Issue title', title),
         gap,
         field('Description (optional)', desc, lines: 3),
+        Dictate(desc),
         gap,
-        detail('${teams[cat]} · ${d.area} · Local demo'),
+        detail(
+          d.managers(cat, d.area).isEmpty
+              ? 'No manager available for this service.'
+              : 'To · ${teams[cat]}  /  ${d.area}',
+        ),
         gap,
         btn('Continue', next),
       ],
@@ -624,7 +752,7 @@ class _ShellState extends State<Shell> {
       detail(
         joined
             ? 'Your report has been linked to ${tag(current!)}.'
-            : 'Saved on this device.',
+            : 'Delivered to the manager inbox.',
       ),
       gap,
       card([summary(current!)]),
@@ -638,7 +766,7 @@ class _ShellState extends State<Shell> {
   Widget details() {
     final x = current!,
         s = x['state'],
-        manager = d.role == 'Manager' || d.role == 'Admin',
+        manager = d.role == 'Manager' && d.assigned(x),
         worker = d.role == 'Employee',
         owner = d.citizen && x['people'].contains(d.user);
     return Column(
@@ -648,6 +776,16 @@ class _ShellState extends State<Shell> {
           summary(x, photo: true),
           gap,
           detail(x['description']),
+          if ((x['map'] ?? '') != '')
+            OutlinedButton.icon(
+              icon: const Icon(Icons.pin_drop_outlined),
+              onPressed: () => openMap(x['map']),
+              label: const Text('View Google Maps pin'),
+            ),
+          if (manager && x['photos'].isNotEmpty && x['verified'] != true)
+            detail(
+              'Check the photos against the reported location before assigning work.',
+            ),
           detail(
             '${teams[x["cat"]]} · ${x["eta"] == "" ? "Awaiting estimate" : "Target ${x['eta']}"}',
           ),
@@ -661,7 +799,36 @@ class _ShellState extends State<Shell> {
         if (active(x) && (owner || manager || worker))
           card([
             field('Message or progress note', reply, lines: 2),
+            Dictate(reply),
             gap,
+            if (manager && x['photos'].isNotEmpty && x['verified'] != true) ...[
+              btn(
+                'Confirm photo review',
+                () => update('Photos reviewed'),
+                Icons.fact_check_outlined,
+              ),
+              TextButton(
+                onPressed: () => update(
+                  'Original evidence requested',
+                  state: 'Evidence requested',
+                ),
+                child: const Text('Request original evidence'),
+              ),
+            ],
+            if (owner && s == 'Evidence requested') ...[
+              PhotoPanel(
+                box: d.box,
+                paths: proof,
+                onBusy: (v) {
+                  if (mounted) setState(() => busy = v);
+                },
+              ),
+              gap,
+              btn(
+                'Send replacement',
+                () => update('Replacement photos', state: 'Submitted'),
+              ),
+            ],
             if (manager) ...[
               select(
                 'Responsible team',
@@ -694,12 +861,14 @@ class _ShellState extends State<Shell> {
                 Icons.assignment_outlined,
               ),
             ],
-            if (worker && s == 'Assigned')
+            if ((worker || manager) &&
+                (s == 'Assigned' ||
+                    manager && ['Submitted', 'Reopened'].contains(s)))
               btn(
                 'Start work',
                 () => update('Work started', state: 'In progress'),
               ),
-            if (worker && s == 'In progress') ...[
+            if ((worker || manager) && s == 'In progress') ...[
               PhotoPanel(
                 box: d.box,
                 paths: proof,
@@ -766,8 +935,43 @@ class _ShellState extends State<Shell> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!d.citizen) ...[detail('${d.user} · ${d.role} · Local demo'), gap],
-        if (d.role == 'Admin') ...[
+        if (!d.citizen) ...[
+          Container(
+            padding: const EdgeInsets.all(22),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              image: const DecorationImage(
+                image: AssetImage('assets/kallai.png'),
+                fit: BoxFit.cover,
+                colorFilter: ColorFilter.mode(
+                  Color(0xb0003029),
+                  BlendMode.srcOver,
+                ),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                bold('${d.user} · ${d.role}', 22, Colors.white),
+                gap,
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  children: [
+                    for (final t in teams.keys)
+                      Chip(
+                        label: Text(
+                          '$t  ${items.where((x) => active(x) && x["cat"] == t).length}',
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          space,
+        ],
+        if (d.owner && d.pending.isNotEmpty) ...[
           bold('Staff approvals'),
           gap,
           for (final p
@@ -788,7 +992,7 @@ class _ShellState extends State<Shell> {
                 ],
               ),
             ]),
-          bold('All complaints'),
+          bold('Inbox'),
           gap,
         ],
         if (items.isEmpty) card([detail('No reports here yet.')]),
@@ -805,15 +1009,22 @@ class _ShellState extends State<Shell> {
   }
 
   void review(Item p, String status) => guard(() async {
-    final list = d.getList('users');
-    list.firstWhere((u) => u['name'] == p['name'])['status'] = status;
-    await d.box.put('users', jsonEncode(list));
+    await d.review(p, status);
     message(status);
   });
   Widget alerts() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      if (d.alerts.isEmpty) detail('No new updates.'),
+      if (d.pending.isNotEmpty)
+        card([
+          bold('Staff awaiting approval'),
+          detail('${d.pending.length} requests'),
+          TextButton(
+            onPressed: () => go('Inbox'),
+            child: const Text('Review requests'),
+          ),
+        ]),
+      if (d.alerts.isEmpty && d.pending.isEmpty) detail('No new updates.'),
       for (final n in d.alerts)
         card([
           detail('${n["time"]} · ${tag(n["item"])}'),
@@ -827,98 +1038,29 @@ class _ShellState extends State<Shell> {
         ]),
     ],
   );
-  Widget profile() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      card([
-        bold(d.user, 26),
-        detail('${d.role} · ${d.area}'),
-        gap,
-        btn(
-          d.citizen ? 'My reports' : 'Inbox',
-          () => go(d.citizen ? 'My reports' : 'Inbox'),
-          Icons.receipt_long_outlined,
-        ),
-        gap,
-        OutlinedButton(
-          onPressed: () => go('Register'),
-          child: const Text('Register locally'),
-        ),
-      ]),
-      card([
-        bold('Demo profiles'),
-        gap,
-        detail('All roles share this device. Use sample information only.'),
-        gap,
-        select(
-          'Switch profile',
-          d.user,
-          [
-            for (final p in d.users)
-              if (p['status'] == 'Approved') p['name'] as String,
-          ],
-          (v) => guard(() async {
-            await d.box.put('user', v);
-            go(root);
-          }),
-        ),
-        for (final p in d.getList('users'))
-          if (p['status'] != 'Approved')
-            detail('${p["name"]} · ${p["status"]}'),
-      ]),
-    ],
-  );
-  Widget register() => card([
-    field('Display name', name),
+  Widget profile() => card([
+    bold(d.user, 26),
+    detail(d.profile['email']),
     gap,
-    location(),
-    gap,
-    select('Role', regRole, [
-      'Citizen',
-      'Manager',
-      'Employee',
-    ], (v) => setState(() => regRole = v)),
-    gap,
-    if (regRole != 'Citizen') ...[
-      select(
-        'Department',
-        regCat,
-        teams.keys.toList(),
-        (v) => setState(() => regCat = v),
-      ),
-      gap,
-      field('Demo staff reference', ref),
-      gap,
-      detail('Admin approval required.'),
-      gap,
-    ],
+    detail('${d.role} · ${d.area}'),
+    if (!d.citizen) detail(d.profile['team']),
+    space,
     btn(
-      'Register',
-      () => guard(() async {
-        final n = name.text.trim(), citizen = regRole == 'Citizen';
-        if (n.isEmpty ||
-            d.users.any((p) => norm(p['name']) == norm(n)) ||
-            (!citizen && ref.text.trim().isEmpty)) {
-          message('Choose a unique name and fill required fields.');
-          return;
-        }
-        final list = d.getList('users')
-          ..add({
-            'name': n,
-            'role': regRole,
-            'area': d.area,
-            'team': citizen ? 'All' : regCat,
-            'status': citizen ? 'Approved' : 'Pending',
-            'ref': citizen ? '' : ref.text.trim(),
-          });
-        await d.box.put('users', jsonEncode(list));
-        if (citizen) await d.box.put('user', n);
-        name.clear();
-        ref.clear();
-        go('Profile');
-        message(citizen ? 'Profile ready' : 'Waiting for local admin review');
-      }),
+      d.citizen ? 'My reports' : 'Inbox',
+      () => go(d.citizen ? 'My reports' : 'Inbox'),
+      Icons.receipt_long_outlined,
     ),
+    gap,
+    OutlinedButton.icon(
+      onPressed: () => guard(() async {
+        await d.logout();
+        widget.signedOut();
+      }),
+      icon: const Icon(Icons.logout),
+      label: const Text('Sign out'),
+    ),
+    gap,
+    detail('Sign out to create another account on this device.'),
   ]);
   Widget content(double w) => switch (page) {
     'Home' => home(w),
@@ -926,13 +1068,14 @@ class _ShellState extends State<Shell> {
     'Same issue?' => similar(),
     'Report added' => success(),
     'Profile' => profile(),
-    'Register' => register(),
+
     'Notifications' => alerts(),
     'Report details' => details(),
     _ => inbox(),
   };
   @override
   Widget build(BuildContext context) {
+    if (!d.signedIn) return const SizedBox.shrink();
     final landing = page == 'Home';
     return PopScope(
       canPop: page == root && !busy,
@@ -943,6 +1086,13 @@ class _ShellState extends State<Shell> {
         body: SafeArea(
           child: Stack(
             children: [
+              if (MediaQuery.sizeOf(context).width < 800)
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: .095,
+                    child: Image.asset('assets/kallai.png', fit: BoxFit.cover),
+                  ),
+                ),
               AbsorbPointer(
                 absorbing: busy,
                 child: LayoutBuilder(
@@ -1006,11 +1156,6 @@ class _ShellState extends State<Shell> {
                                       space,
                                       art(strip: true),
                                       gap,
-                                      Center(
-                                        child: detail(
-                                          'Local demo · No reports sent to authorities',
-                                        ),
-                                      ),
                                     ],
                                   ],
                                 );

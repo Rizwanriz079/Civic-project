@@ -1,6 +1,22 @@
 # Naadu
 
-Local Flutter demo with Android, iOS and web targets. The included test accounts share data in one browser profile or one installation. No login security or real public service integration is provided. Use sample data and images. Never collect real complaints with this prototype.
+A Flutter app for reporting Roads, Water and Transport issues. It starts with an empty workspace. Accounts, photos, reports and in-app notifications share one Hive CE database per app installation or browser origin and profile. Use one tab at a time.
+
+[Desktop preview](docs/desktop.png) · [Mobile preview](docs/mobile.png)
+
+## First launch
+
+1. Choose **Create account**. Enter a unique display name, service area, department, email and password. The first manager approves later staff accounts. Choose **All three services** for a single desk.
+2. Open Profile → Sign out → Create account and choose Citizen. Select a manager's service area. Additional managers and employees need approval from the first manager.
+3. Select **Report an issue**, add a landmark and title, and optionally include photos and a description. For a precise pin, open Google Maps, select the location, copy its share link and paste it into Naadu. The area and department determine delivery. The link does not change routing.
+4. Review similar open reports before creating a separate ticket. Each account counts once. Priority is Medium for 1–4 reporters, High for 5–9 and Critical for 10 or more. This measures participation only.
+5. Sign back in as the matching manager. Use the inbox and notification bell to review the report, request original photos, set a target date and update progress. Citizens can check My reports and confirm or reopen a repair.
+
+## Data boundaries
+
+The app does not send reports to external authorities or other devices. There is no remote authentication, email verification or background push. Passwords are salted and hashed locally. A person with access to local storage could still read or change data. Use non-sensitive data. Clearing site or app data removes records. The new naadu_workspace_v2 store leaves old naadu1 records separate. Older logins and reports are not imported.
+
+Dictation uses platform speech recognition, which may process audio online. Malayalam and English availability depends on the browser, permissions and installed speech services. Use HTTPS or localhost for microphone access.
 
 ## Run
 
@@ -14,26 +30,20 @@ For Android use an Android SDK and a paired device or emulator. Run flutter run 
 
 ## Deploy the web version
 
-The site/ directory contains the compiled Flutter web app. Vercel and Netlify configuration at the repository root selects site/ as the published folder. Serve from the folder containing index.html at the domain root. Do not double-click index.html. To test the extracted folder locally run the following command and open http://localhost:8080.
+The site/ directory contains the compiled Flutter web app. Vercel and Netlify configuration at the repository root selects site/ as the published folder. Serve from the folder containing index.html at the domain root. Do not double-click index.html. Run from the repository root and open http://localhost:8080.
 
-    python3 -m http.server 8080
+    python3 -m http.server 8080 --directory site
 
-For Netlify, drag the extracted web folder to the manual deploy screen. For Vercel, import the extracted web folder as a static project using the included vercel.json. No Flutter installation or build command is needed for this web folder. Use HTTPS. On iPhone open the hosted site in Safari and use Share → Add to Home Screen. On Android use the browser's install or home screen menu. The website needs a network connection to load. Local data persists independently of network delivery.
+Import the repository in Vercel or Netlify with the included static configuration. Use HTTPS. For a home screen shortcut on iPhone, open the site in Safari and use Share → Add to Home Screen.
 
 To rebuild, run the following command from the source folder. Replace site/ with the contents of build/web after each rebuild. The committed site/ snapshot does not recompile automatically. Native code and test files should stay outside the web root.
 
     flutter build web --release --no-web-resources-cdn
 
-## Try it
-
-1. Start as Riz in Kallai. Tap Report an issue. Use Files for one to five photos or Camera where supported. Add Roads, Kallai Bridge and Pothole.
-2. Continue suggests open issues in the selected area and category, ordering exact landmark matches first. Confirm the match manually. The illustrated home stays free of report lists. Choose Different issue for a separate ticket.
-3. The sample ticket has nine reporters. Joining makes ten. Each demo identity counts once. Priorities use 1–4 Medium, 5–9 High and 10+ Critical. These are popularity thresholds only. They are unsuitable for emergency triage.
-4. Switch via the top-right profile circle. Citizen 2 can see the notification, Manager assigns a target date, Employee starts work and adds repair evidence, and a reporter can confirm or reopen. Admin can review local registrations. The generic staff profiles cover all departments, approved registered staff have an area and category filter. All team names and routing rules are examples.
-5. Profile → My reports opens your history. The bell opens on-device activity. There is no cross-device sync or background push. Clearing application or site data removes the records. Use a single tab for editing.
-
 ## Photos and design
+
+Known AI-generation metadata can trigger rejection before conversion. Metadata can be absent, misleading or stripped. Managers should review attachments before acting and request originals when uncertain.
 
 Photos keep their proportions. Select a preview to zoom. Five files per submission. There is no fixed byte cutoff. Native codecs, a Dart image fallback and an extra HEIF decoder on web support a range of formats. Decoding depends on available memory, the device and the codec. Large images may be resized. Animated files use a still frame. RAW and every HEIC variant are not guaranteed. Images are not guaranteed to have location metadata removed. The camera button on some web browsers opens a file picker. If a format fails, export a JPEG copy. Entries and photo bytes are stored with Hive CE locally. The application is not an evidence archive.
 
-Artwork and success animation are included. Outfit and Noto Sans Malayalam licenses accompany the fonts. For web HEIF decoding, libheif-js 1.23.7 is bundled separately from the app. Licenses are under web. Source and build information are at https://github.com/catdad-experiments/libheif-js and https://github.com/strukturag/libheif. The demo's interface is in English. Malayalam can be entered into report fields.
+Artwork and success animation are included. Outfit and Noto Sans Malayalam licenses accompany the fonts. For web HEIF decoding, libheif-js 1.23.7 is bundled separately from the app. Licenses are under web. Source and build information are at https://github.com/catdad-experiments/libheif-js and https://github.com/strukturag/libheif. The interface is in English. Malayalam can be entered into report fields.

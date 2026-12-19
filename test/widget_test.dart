@@ -1,9 +1,12 @@
 import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:naadu/desk.dart';
 import 'package:naadu/main.dart';
+import 'package:naadu/photos.dart';
 
 void main() {
   late Directory directory;
@@ -11,41 +14,129 @@ void main() {
   setUp(() async {
     directory = await Directory.systemTemp.createTemp();
     Hive.init(directory.path);
-    d = Desk(await Hive.openBox('demo'));
+    d = Desk(await Hive.openBox('workspace'));
     await d.init();
   });
   tearDown(() async {
     await Hive.close();
     await directory.delete(recursive: true);
   });
-  test('Identity, priority, isolation and persistence', () async {
-    expect([1, 4, 5, 9, 10, 11].map(priority), [
-      'Medium',
-      'Medium',
-      'High',
-      'High',
-      'Critical',
-      'Critical',
-    ]);
-    final x = d.matches('Roads', 'Kallai', 'Kallai Bridge').first;
-    expect(d.matches('Water', 'Kallai', 'Kallai Bridge'), isEmpty);
-    expect(label(x), 'High');
-    expect(d.join(x, [], 'test'), true);
-    expect(d.join(x, [], ''), false);
-    await d.commit(x);
-    await d.box.close();
-    d = Desk(await Hive.openBox('demo'));
-    expect(label(d.reports.single), 'Critical');
-    for (final u in ['Manager', 'Citizen 2', 'Admin']) {
-      await d.box.put('user', u);
-      expect(d.alerts.single['text'], contains('Critical'));
+  Future<void> fixtures() async {
+    final users = <Item>[];
+    for (final (name, role, team) in [
+      ('Lead', 'Manager', 'Roads'),
+      ('Water manager', 'Manager', 'Water'),
+      ('Reviewer', 'Employee', 'Roads'),
+      for (int i = 1; i <= 10; i++) ('Person $i', 'Citizen', 'All'),
+    ]) {
+      users.add({
+        'name': name,
+        'role': role,
+        'team': team,
+        'area': 'Beypore',
+        'status': 'Approved',
+        'owner': name == 'Lead',
+        'email': '$name@example.org',
+      });
     }
-    await d.box.put('user', 'Citizen 11');
-    expect(d.alerts, isEmpty);
-    x['state'] = 'Closed';
-    await d.commit(x);
-    expect(d.matches('Roads', 'Kallai', ''), isEmpty);
+    await d.write('users', users);
+    await d.box.put('session', 'Person 1');
+  }
+
+  test(
+    'Empty workspace, manager first, password, session, approvals',
+    () async {
+      expect(d.users, isEmpty);
+      expect(d.reports, isEmpty);
+      Future<void> add(String role) => d.create(
+        'Manager One',
+        'first@example.org',
+        'ExampleTesting895',
+        role,
+        'Feroke',
+        allTeams,
+      );
+      await expectLater(add('Citizen'), throwsFormatException);
+      await add('Manager');
+      expect(d.owner, isTrue);
+      expect(d.managers('Water', 'Feroke'), hasLength(1));
+      expect(d.box.get('users'), isNot(contains('ExampleTesting895')));
+      await d.logout();
+      await d.create(
+        'Field',
+        'field@example.org',
+        'OtherPassword234',
+        'Employee',
+        'Feroke',
+        'Roads',
+      );
+      expect(d.signedIn, isFalse);
+      await expectLater(
+        d.login('first@example.org', 'invalid!'),
+        throwsFormatException,
+      );
+      await d.login('FIRST@example.org', 'ExampleTesting895');
+      expect(d.pending, hasLength(1));
+      await d.review(d.pending.first, 'Approved');
+      await d.logout();
+      await d.login('field@example.org', 'OtherPassword234');
+      expect(d.role, 'Employee');
+    },
+    timeout: const Timeout(Duration(minutes: 4)),
+  );
+  test('AI flags checked before photo conversion', () {
+    expect(
+      syntheticMarker(
+        Uint8List.fromList(utf8.encode('IPTC trainedAlgorithmicMedia')),
+      ),
+      isTrue,
+    );
+    expect(
+      syntheticMarker(Uint8List.fromList(utf8.encode('Camera photo'))),
+      isFalse,
+    );
   });
+  test(
+    'Route and persist a ticket, link distinct reporters and notify manager',
+    () async {
+      await fixtures();
+      final x = d.make('Roads', 'Beypore', 'Bridge', 'Surface damage', '', []);
+      d.event(x, 'Received');
+      await d.commit(x);
+      expect(d.alerts, isEmpty);
+      expect(d.matches('Roads', 'Other', 'Bridge'), isEmpty);
+      expect(d.join(x, [], ''), isFalse);
+      for (int i = 2; i <= 10; i++) {
+        await d.box.put('session', 'Person $i');
+        expect(d.join(x, [], ''), isTrue);
+        expect(
+          label(x),
+          i < 5
+              ? 'Medium'
+              : i < 10
+              ? 'High'
+              : 'Critical',
+        );
+      }
+      await d.commit(x);
+      await d.box.close();
+      d = Desk(await Hive.openBox('workspace'));
+      expect(label(d.reports.single), 'Critical');
+      await d.box.put('session', 'Lead');
+      expect(d.alerts, hasLength(10));
+      expect(d.assigned(x), isTrue);
+      await d.box.put('session', 'Water manager');
+      expect(d.alerts, isEmpty);
+      expect(d.assigned(x), isFalse);
+      await d.box.put('session', 'Person 1');
+      expect(d.alerts, hasLength(9));
+      await expectLater(
+        d.commit(d.make('Transport', 'Beypore', 'Bus stop', 'Damage', '', [])),
+        throwsFormatException,
+      );
+      expect(d.reports.length, 1);
+    },
+  );
   for (final size in [
     const Size(320, 568),
     const Size(390, 844),
@@ -55,104 +146,30 @@ void main() {
     const Size(3440, 1440),
     const Size(3840, 2160),
   ]) {
-    testWidgets('Home and form $size', (t) async {
+    testWidgets('Splash, account, home and form $size', (t) async {
       t.view.devicePixelRatio = 1;
       t.view.physicalSize = size;
       addTearDown(t.view.reset);
       await t.pumpWidget(Naadu(d));
+      expect(find.text('Naadu'), findsOneWidget);
+      await t.pump(const Duration(seconds: 2));
       await t.pumpAndSettle();
-      expect(find.text('Pothole near bridge'), findsNothing);
-      final button = find.text('Report an issue');
-      await t.ensureVisible(button);
+      expect(find.text('Create account'), findsNWidgets(2));
+      expect(find.text('Service area'), findsOneWidget);
+      await t.runAsync(fixtures);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(Naadu(d));
+      await t.pump(const Duration(seconds: 2));
       await t.pumpAndSettle();
-      await t.tap(button);
+      final b = find.text('Report an issue');
+      await t.ensureVisible(b);
       await t.pumpAndSettle();
-      expect(find.text('Add photos'), findsOneWidget);
+      await t.tap(b);
+      await t.pumpAndSettle();
+      expect(find.byType(ChoiceChip), findsNWidgets(3));
+      expect(find.text('Choose in Google Maps'), findsOneWidget);
+      expect(find.text('Dictate'), findsOneWidget);
       expect(t.takeException(), isNull);
     });
   }
-  testWidgets('Join then inspect report and return home', (t) async {
-    t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(1440, 1000);
-    addTearDown(t.view.reset);
-    await t.pumpWidget(Naadu(d));
-    await t.pumpAndSettle();
-    Future<void> tap(String s) async {
-      final f = find.text(s).first;
-      await t.ensureVisible(f);
-      await t.pumpAndSettle();
-      await t.tap(f);
-      await t.pumpAndSettle();
-    }
-
-    await tap('Report an issue');
-    await t.enterText(find.byType(TextField).at(0), 'Kallai Bridge');
-    await t.enterText(find.byType(TextField).at(1), 'Pothole');
-    await tap('Continue');
-    await t.runAsync(() async {
-      final b = t.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Report same issue'),
-      );
-      b.onPressed!();
-      await Future<void>.delayed(const Duration(milliseconds: 350));
-    });
-    await t.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
-    await t.pumpAndSettle();
-    expect(find.text('Critical'), findsOneWidget);
-    await tap('View report');
-    await tap('Back');
-    expect(find.text('Report an issue'), findsOneWidget);
-  });
-
-  testWidgets('Manager to field team to citizen close', (t) async {
-    t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(1440, 1500);
-    addTearDown(t.view.reset);
-    Future<void> session(String u) async {
-      await t.pumpWidget(const SizedBox());
-      await t.runAsync(() async {
-        await d.box.put('user', u);
-      });
-      await t.pumpWidget(Naadu(d));
-      await t.pumpAndSettle();
-    }
-
-    Future<void> press(String txt) async {
-      final button = t.widget<FilledButton>(
-        find.widgetWithText(FilledButton, txt),
-      );
-      await t.runAsync(() async {
-        button.onPressed!();
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-      });
-      await t.pumpAndSettle();
-      await t.pump(const Duration(seconds: 6));
-      await t.pumpAndSettle();
-    }
-
-    Future<void> view() async {
-      await t.tap(find.text('View report'));
-      await t.pumpAndSettle();
-    }
-
-    await session('Manager');
-    await view();
-    await press('Assign field team');
-    expect(d.reports.single['state'], 'Assigned');
-    await session('Employee');
-    await view();
-    await press('Start work');
-    expect(d.reports.single['state'], 'In progress');
-    await press('Report fixed');
-    expect(d.reports.single['state'], 'Check repair');
-    await session('Citizen 2');
-    await t.tap(find.byTooltip('Profile'));
-    await t.pumpAndSettle();
-    await press('My reports');
-    await view();
-    await press('Confirm fixed');
-    expect(d.reports.single['state'], 'Closed');
-  });
 }

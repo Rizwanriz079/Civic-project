@@ -1,10 +1,17 @@
-# Naadu test notes
+# Verification
 
-Checked using Flutter 3.50.3 and Dart 3.14.3 on Linux.
+Run from the project root with the Flutter SDK.
 
-- Release web compilation succeeded with local CanvasKit resources.
-- Flutter tests in test/widget_test.dart cover counting independent profiles, excluding duplicates, threshold changes, notifications, Hive persistence, the illustrated home and report form, linking an existing complaint, and assignment through closure.
-- Layout tests use logical sizes 320×568, 390×844, 768×1024, 1024×768, 1366×768, 3440×1440 and 3840×2160. They check the home and form render and navigation. They do not certify every device, zoom, keyboard and orientation.
-- Browser checks in Playwright Chromium and WebKit used a local HTTP server. Both accepted a 450×950 portrait JPEG, square WebP and landscape PNG in one Files selection. Chromium linked the files to the sample complaint, showed Critical, then reloaded the page and found all three images in My reports. WebKit at 390×844 also rendered the home artwork. A cold launch can briefly show empty space as the picture decodes.
-- Physical camera, HEIC/RAW variants, large-file stress, signed builds, Apple Safari on an iPhone, Android installations, CI workflow, and hosting platforms were not tested. Android SDK and Apple Xcode were unavailable here.
-- No cloud sync or push. Demo profiles provide no privacy boundary. Sample reports, staff routing, acknowledgement and repair estimates are simulated locally. Back up any images independently.
+    flutter pub get
+    dart analyze lib test
+    flutter test
+    flutter build web --release --no-web-resources-cdn --no-wasm-dry-run
+
+The suite checks empty initialization, manager-first creation, password verification, approval, local persistence, report routing, duplicate support, priority thresholds, notifications and photo metadata markers. Widget tests exercise startup and reporting layouts at seven sizes from 320×568 through 3840×2160.
+
+## Manual release checks
+
+- Serve site/ over localhost or HTTPS. Start in a clean browser profile, create the first manager and sign out. Create a citizen for the same service area and send a Roads report. Sign back in as the manager and check the inbox and bell against the report ID.
+- Check that an uncovered service cannot receive a report. Add a second manager, approve the account, then repeat.
+- Check portrait and landscape previews, image replacement, and a marked synthetic file. Unmarked synthetic images require human review.
+- On a phone, test camera, photo library, Google Maps link return, English and Malayalam dictation, permission denial, keyboard, rotation, and restart. Run the Android and iOS builds on their respective platforms before distribution.

@@ -6,6 +6,10 @@
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Select evidence for a local civic report.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Dictate a complaint or reply.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Convert your voice into editable report text.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take a photo of the issue or repair.</string>
 	<key>CFBundleDevelopmentRegion</key>

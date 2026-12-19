@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -8,6 +9,31 @@ import 'package:file_selector/file_selector.dart' show openFiles;
 import 'package:image/image.dart' as img;
 
 import 'heif.dart' if (dart.library.js_interop) 'heif_web.dart';
+
+// Best-effort metadata and provenance check before any format conversion.
+// These indicators cannot establish authenticity when absent.
+bool syntheticMarker(Uint8List bytes) {
+  const flags = [
+    'trainedalgorithmicmedia',
+    'compositesynthetic',
+    'ai-generated',
+    'ai generated',
+    'stable diffusion',
+    'midjourney',
+    'openai image',
+    'dall-e',
+    'dall·e',
+    'comfyui',
+    'adobe firefly',
+    'c2pa.created.ai',
+  ];
+  for (int start = 0; start < bytes.length; start += 65536) {
+    final end = (start + 65664).clamp(0, bytes.length);
+    final block = latin1.decode(bytes.sublist(start, end)).toLowerCase();
+    if (flags.any(block.contains)) return true;
+  }
+  return false;
+}
 
 Uint8List? fallback(Uint8List data) {
   final pic = img.decodeImage(data);
@@ -92,20 +118,14 @@ class _PhotoPanelState extends State<PhotoPanel> {
     try {
       final files = <XFile>[];
       if (camera) {
-        final shot = await ImagePicker().pickImage(
-          source: ImageSource.camera,
-          maxWidth: 2400,
-          maxHeight: 2400,
-        );
+        final shot = await ImagePicker().pickImage(source: ImageSource.camera);
         if (shot != null) files.add(shot);
       } else if (!kIsWeb &&
           [
             TargetPlatform.iOS,
             TargetPlatform.android,
           ].contains(defaultTargetPlatform)) {
-        files.addAll(
-          await ImagePicker().pickMultiImage(maxWidth: 2400, maxHeight: 2400),
-        );
+        files.addAll(await ImagePicker().pickMultiImage());
       } else {
         files.addAll(await openFiles());
       }
@@ -128,7 +148,13 @@ class _PhotoPanelState extends State<PhotoPanel> {
       }
       Uint8List bytes;
       try {
-        bytes = await normalise(await f.readAsBytes());
+        final raw = await f.readAsBytes();
+        if (syntheticMarker(raw)) {
+          error =
+              'This photo contains AI generation indicators. Choose an original photo.';
+          continue;
+        }
+        bytes = await normalise(raw);
       } catch (_) {
         error =
             'Cannot read ${f.name} as a photo on this device. Try exporting it as JPEG.';
@@ -202,6 +228,13 @@ class _PhotoPanelState extends State<PhotoPanel> {
               ),
             ),
           ),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 10),
+          child: Text(
+            'Use original photos of the issue or repair.',
+            textAlign: TextAlign.center,
+          ),
+        ),
         PhotoView(
           widget.box,
           widget.paths,
